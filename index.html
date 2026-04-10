@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Projektleiter Report - Hoffmeier</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Bibliotheken für Bild- und PDF-Erzeugung -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    
+    <script>
+        window.fillForm = function(d) {
+            document.getElementById('val-titel').value = d.titel || "";
+            document.getElementById('val-leiter').value = d.leiter || "";
+            document.getElementById('val-kunde').value = d.kunde || "";
+            document.getElementById('val-auftrag').value = d.auftrag || "";
+            document.getElementById('val-wagnis-top').value = d.wagnis || "";
+            document.getElementById('val-std-fert').value = d.std_fert || "";
+            document.getElementById('val-std-mont').value = d.std_mont || "";
+            document.getElementById('s0').value = d.s0 || 100;
+            document.getElementById('s1').value = d.s1 || 100;
+            document.getElementById('s2').value = d.s2 || 0;
+            document.getElementById('s3').value = d.s3 || 100;
+            document.getElementById('txt-zeit').value = d.txt_zeit || "";
+            document.getElementById('txt-risiko').value = d.txt_risiko || "";
+            document.getElementById('txt-budget').value = d.txt_budget || "";
+            document.getElementById('txt-nachtrag-field').value = d.txt_nachtrag || "";
+            document.getElementById('val-kosten').value = d.kosten || "";
+            document.getElementById('val-nachtrag').value = d.nachtrag_sr || "";
+            document.getElementById('val-schluss').value = d.schluss || "";
+            
+            if (d.wagnis) window.syncWagnis(d.wagnis);
+            
+            if (window.updateFinance) window.updateFinance();
+            for(let i=0; i<4; i++) {
+                const label = document.getElementById('p'+i);
+                if (label) label.innerText = document.getElementById('s'+i).value + "%";
+            }
+        };
+    </script>
+
+    <script>
+        // Gemini API Integration ✨
+        const apiKey = ""; 
+
+        async function geminiCall(prompt, retries = 5, delay = 1000) {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+            
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const response = await fetch(url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ parts: [{ text: prompt }] }],
+                            systemInstruction: { parts: [{ text: `Du bist ein erfahrener Projekt-Auditor für Hoffmeier Industrie- und Anlagenbau. 
+                            Deine Aufgabe ist es, Projektleiter-Berichte basierend auf der offiziellen Kick-Off-Checkliste zu prüfen.
+                            
+                            BEWERTE DIE KATEGORIEN NACH DIESEN REGELN:
+                            1. ZEITPLAN (Ziel >= 60%): Prüfe auf freigegebene Pläne und fixierte Termine.
+                            2. BUDGET (Ziel >= 70%): Prüfe auf vollständige Kalkulation und Preisbindung.
+                            3. RISIKEN (INVERS!):
+                               - 0-30%: Sehr gut (Vorteilhaft, geringes Risiko).
+                               - 31-50%: Mittel.
+                               - > 50%: Negativ (Hohe Gefahr für den Projekterfolg).
+                            4. NACHTRAGSCHANCEN (Ziel >= 40%): Prüfe auf erkannte Lücken im LV.
+
+                            Analysiere die harten Fakten (Summen/Prozente) und die weichen Kommentare. 
+                            Sei präzise, lösungsorientiert und professionell. Formatiere die Ausgabe mit klaren Überschriften.` }] }
+                        })
+                    });
+                    
+                    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+                    const result = await response.json();
+                    return result.candidates?.[0]?.content?.parts?.[0]?.text;
+                } catch (err) {
+                    if (i === retries - 1) throw err;
+                    await new Promise(res => setTimeout(res, delay * Math.pow(2, i)));
+                }
+            }
+        }
+
+        window.generateAIAnalysis = async (silent = false) => {
+            const btn = document.getElementById('ai-btn');
+            const originalText = btn.innerText;
+            if (!silent) {
+                btn.disabled = true;
+                btn.innerText = "✨ ANALYSIERE...";
+            }
+
+            const data = {
+                titel: document.getElementById('val-titel').value,
+                score: document.getElementById('total-pct').innerText,
+                status: {
+                    zeit: document.getElementById('p0').innerText,
+                    risiko: document.getElementById('p2').innerText,
+                    budget: document.getElementById('p1').innerText,
+                    nachtrag: document.getElementById('p3').innerText
+                },
+                beschreibung: {
+                    zeit: document.getElementById('txt-zeit').value,
+                    risiko: document.getElementById('txt-risiko').value,
+                    budget: document.getElementById('txt-budget').value,
+                    nachtrag: document.getElementById('txt-nachtrag-field').value
+                },
+                finanzen: {
+                    plan_db2: document.getElementById('txt-kalk-marge').innerText,
+                    ist_db2: document.getElementById('txt-ist-marge').innerText,
+                    diff: document.getElementById('val-differenz').innerText
+                }
+            };
+
+            const prompt = `Analysiere das Projekt "${data.titel}" nach Hoffmeier-Standard.
+            AKTUELLE WERTE:
+            - Zeitplan: ${data.status.zeit} (Soll: >= 60%) | Anmerkung: ${data.beschreibung.zeit}
+            - Budget: ${data.status.budget} (Soll: >= 70%) | Anmerkung: ${data.beschreibung.budget}
+            - Risiken: ${data.status.risiko} (Soll: NIEDRIG! 0-30% gut, >50% gefährlich) | Anmerkung: ${data.beschreibung.risiko}
+            - Nachträge: ${data.status.nachtrag} (Soll: >= 40%) | Anmerkung: ${data.beschreibung.nachtrag}
+            
+            Finanzen: Plan-DB2 ${data.finanzen.plan_db2}, Ist-DB2 ${data.finanzen.ist_db2}.
+            
+            Erstelle den Audit-Bericht unter Berücksichtigung, dass HOHE Risikowerte NEGATIV sind.`;
+
+            try {
+                const analysis = await geminiCall(prompt);
+                document.getElementById('ai-content').innerHTML = analysis.replace(/\n/g, '<br>');
+                document.getElementById('ai-content').dataset.hasAnalysis = "true";
+                if (!silent) window.toggleModal('ai-modal', true);
+                return true;
+            } catch (err) {
+                window.showMsg("KI-Analyse fehlgeschlagen: " + err.message, "red");
+                return false;
+            } finally {
+                if (!silent) {
+                    btn.disabled = false;
+                    btn.innerText = originalText;
+                }
+            }
+        };
+    </script>
+
+    <style>
+        * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+        body { font-family: Arial, sans-serif; background-color: #F4F4F4; color: #333; margin: 0; padding: 20px 0; display: flex; justify-content: center; }
+        :root { --prim-dark: #606566; --accent-gold: #EAB312; --accent-red: #CC1135; --accent-green: #2E7D32; --white: #FFFFFF; }
+        .page-container { width: 210mm; height: 297mm; background-color: var(--white); padding: 8mm 12mm; position: relative; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 0 20px rgba(0,0,0,0.1); }
+        #kickoff-area { background-color: white; padding: 10px; }
+        .status-slider { -webkit-appearance: none; width: 100%; height: 10px; border-radius: 5px; background: linear-gradient(to right, #CC1135 0%, #EAB312 50%, #2E7D32 100%); outline: none; border: 1px solid #D1D5DB; }
+        .status-slider.inverted { background: linear-gradient(to right, #2E7D32 0%, #EAB312 50%, #CC1135 100%); }
+        .status-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 22px; height: 22px; border-radius: 50%; cursor: pointer; background: var(--white); border: 2px solid #717677; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+        .label-style { color: #717677; font-size: 8px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.05em; }
+        input { padding-bottom: 3px; }
+        textarea { line-height: 1.4; font-family: Arial, sans-serif; border: 1px solid #E2E8F0; background-color: #fff; width: 100%; padding: 4px; font-size: 10px; resize: none; min-height: 95px; flex-grow: 1; overflow: hidden; }
+        .brand-name { font-size: 16px; font-weight: bold; color: #333; text-transform: uppercase; line-height: 1.2; }
+        .total-box { background-color: #f8fafc; border: 1px solid #e2e8f0; padding: 4px 10px; border-radius: 6px; display: flex; align-items: center; gap: 8px; }
+        #gauge-needle { transition: transform 0.8s cubic-bezier(0.4, 0, 0.2, 1); }
+        .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex; justify-content: center; align-items: center; z-index: 50; }
+        @media print { @page { size: A4 portrait; margin: 0; } body { background-color: white !important; padding: 0; } .page-container { margin: 0 !important; box-shadow: none !important; width: 210mm !important; height: 297mm !important; padding: 8mm 12mm !important; position: absolute; top: 0; left: 0; } .no-print { display: none !important; } }
+        /* Korrigierte PDF Analyseseite: Keine feste Höhe mehr für html2canvas Capture */
+        .pdf-page-2 { width: 210mm; min-height: 297mm; background: white; padding: 20mm; font-family: Arial, sans-serif; color: #333; }
+    </style>
+</head>
+<body>
+
+    <div id="msg-box" class="hidden fixed top-5 left-1/2 -translate-x-1/2 z-[100] px-6 py-3 rounded shadow-lg font-bold text-xs transition-all"></div>
+
+    <div id="ai-modal" class="hidden modal-bg no-print">
+        <div class="bg-white p-6 rounded-lg shadow-xl w-[600px] max-h-[85vh] flex flex-col">
+            <h2 class="text-sm font-bold mb-4 border-b pb-2 uppercase tracking-wider flex items-center gap-2">
+                <span class="text-xl">✨</span> KI-PROJEKT-AUDIT (HOFFMEIER-STANDARD)
+            </h2>
+            <div id="ai-content" data-has-analysis="false" class="overflow-y-auto flex-grow mb-4 text-[11px] leading-relaxed text-slate-700 bg-slate-50 p-4 rounded border italic">Analysiere Daten...</div>
+            <button onclick="window.toggleModal('ai-modal', false)" class="bg-slate-200 text-slate-700 py-2 rounded text-[10px] font-bold uppercase">Schließen</button>
+        </div>
+    </div>
+
+    <!-- Versteckter Bereich für PDF Seite 2 - Dynamisch wachsend -->
+    <div id="pdf-ai-page" class="hidden" style="position: absolute; left: -9999px; width: 210mm;">
+        <div class="pdf-page-2">
+            <div style="border-bottom: 2px solid #606566; padding-bottom: 10px; margin-bottom: 20px;">
+                <h1 style="font-size: 18pt; font-weight: bold; color: #606566; margin: 0;">KI-PROJEKT-AUDIT</h1>
+                <p style="font-size: 10pt; color: #717677; margin: 5px 0 0 0;">Anhang zum Projektleiter Report | Hoffmeier Industrie -und Anlagenbau</p>
+            </div>
+            <div id="pdf-ai-body" style="font-size: 11pt; line-height: 1.6; color: #333;"></div>
+            <div style="margin-top: 40px; border-top: 1px solid #eee; padding-top: 10px; font-size: 8pt; color: #999; text-align: right;">
+                Erstellt am: <span id="pdf-date"></span>
+            </div>
+        </div>
+    </div>
+
+    <div class="page-container" id="report-content">
+        
+        <div id="kickoff-area">
+            <div class="flex justify-between items-start mb-3 pb-2">
+                <div class="brand-name max-w-[60%]">Hoffmeier Industrie -und Anlagenbau</div>
+                <div class="flex flex-col items-end gap-1">
+                    <div class="total-box shadow-sm">
+                        <span class="text-[9px] font-bold text-slate-500 uppercase tracking-tight">Projektscore:</span>
+                        <span id="total-pct" class="text-lg font-black text-slate-900 min-w-[35px] text-right">100%</span>
+                        <div id="total-indicator" class="w-5 h-5 rounded-full border border-white shadow-sm" style="background-color: #2E7D32;"></div>
+                    </div>
+                    <div class="text-[10px] font-bold uppercase tracking-[0.2em] text-[#606566] mt-1">Projektleiter Report</div>
+                </div>
+            </div>
+
+            <div class="p-3 mb-3 rounded header-bg text-white" style="background-color: #606566;">
+                <div class="grid grid-cols-2 gap-x-6 gap-y-2">
+                    <div class="col-span-2">
+                        <label class="block text-[7px] uppercase tracking-wider opacity-70 mb-0.5">Projekttitel</label>
+                        <input type="text" id="val-titel" placeholder="Projektname..." class="bg-transparent text-lg font-bold w-full border-b border-white/20 outline-none pb-1 placeholder:text-white/30">
+                    </div>
+                    <div><label class="block text-[7px] uppercase tracking-wider opacity-70 mb-0.5">Projektleiter</label><input type="text" id="val-leiter" class="bg-transparent text-lg font-bold w-full border-b border-white/20 outline-none pb-1"></div>
+                    <div><label class="block text-[7px] uppercase tracking-wider opacity-70 mb-0.5">Auftraggeber</label><input type="text" id="val-kunde" class="bg-transparent text-lg font-bold w-full border-b border-white/20 outline-none pb-1"></div>
+                </div>
+            </div>
+
+            <div class="px-4 py-2 mb-3 rounded border data-bg grid grid-cols-3 gap-6 items-start" style="background-color: #F4F4F4;">
+                <div class="flex flex-col gap-2">
+                    <div class="flex items-center gap-2">
+                        <label class="label-style whitespace-nowrap min-w-[100px]">vorl. Auftragssumme</label>
+                        <div class="flex items-center border-b border-slate-300 flex-grow"><input type="text" id="val-auftrag" placeholder="0,00" class="bg-transparent px-1 py-1 text-[10px] font-bold w-full outline-none text-right chart-input currency-format"><span class="font-bold text-[10px] px-1">€</span></div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <label class="label-style whitespace-normal min-w-[100px] leading-tight text-slate-800">Wagnis/Gewinn + Zuschläge (Plan)</label>
+                        <div class="flex items-center border-b border-slate-300 flex-grow"><input type="text" id="val-wagnis-top" placeholder="0,00" class="bg-transparent px-1 py-1 text-[10px] font-bold w-full outline-none text-right currency-format" oninput="window.syncWagnis(this.value)"><span class="font-bold text-[10px] px-1">€</span></div>
+                    </div>
+                </div>
+                <div class="flex flex-col justify-center h-full border-l border-slate-200 pl-4">
+                    <label class="label-style whitespace-nowrap mb-1">Fertigung (Plan)</label>
+                    <div class="flex items-center border-b border-slate-300"><input type="text" id="val-std-fert" placeholder="0" class="bg-transparent px-1 py-1 text-[10px] font-bold w-full outline-none text-right"><span class="font-bold text-[10px] px-1">h</span></div>
+                </div>
+                <div class="flex flex-col justify-center h-full border-l border-slate-200 pl-4">
+                    <label class="label-style whitespace-nowrap mb-1">Montage (Plan)</label>
+                    <div class="flex items-center border-b border-slate-300"><input type="text" id="val-std-mont" placeholder="0" class="bg-transparent px-1 py-1 text-[10px] font-bold w-full outline-none text-right"><span class="font-bold text-[10px] px-1">h</span></div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 mb-1 flex-shrink-0">
+                <div class="border-l-4 p-2 rounded bg-white border-gray-200 shadow-sm flex flex-col gap-1" style="border-left-color: #717677;">
+                    <div class="flex justify-between items-center"><h3 class="font-bold text-[#333333] uppercase text-[9px]">1. Zeitplan</h3><div class="flex items-center gap-2"><span id="p0" class="text-[9px] font-bold text-[#717677]">100%</span><div id="i0" class="w-3.5 h-3.5 rounded-full border border-white bg-[#2E7D32]"></div></div></div>
+                    <input type="range" id="s0" min="0" max="100" value="100" class="status-slider mb-1" oninput="update(this, 0)">
+                    <textarea id="txt-zeit" placeholder="Text..."></textarea>
+                </div>
+                <div class="border-l-4 p-2 rounded bg-white border-gray-200 shadow-sm flex flex-col gap-1" style="border-left-color: #717677;">
+                    <div class="flex justify-between items-center"><h3 class="font-bold text-[#333333] uppercase text-[9px]">3. Risiken</h3><div class="flex items-center gap-2"><span id="p2" class="text-[9px] font-bold text-[#717677]">0%</span><div id="i2" class="w-3.5 h-3.5 rounded-full border border-white bg-[#2E7D32]"></div></div></div>
+                    <input type="range" id="s2" min="0" max="100" value="0" class="status-slider inverted mb-1" oninput="update(this, 2)">
+                    <textarea id="txt-risiko" placeholder="Text..."></textarea>
+                </div>
+                <div class="border-l-4 p-2 rounded bg-white border-gray-200 shadow-sm flex flex-col gap-1" style="border-left-color: #717677;">
+                    <div class="flex justify-between items-center"><h3 class="font-bold text-[#333333] uppercase text-[9px]">2. Budget</h3><div class="flex items-center gap-2"><span id="p1" class="text-[9px] font-bold text-[#717677]">100%</span><div id="i1" class="w-3.5 h-3.5 rounded-full border border-white bg-[#2E7D32]"></div></div></div>
+                    <input type="range" id="s1" min="0" max="100" value="100" class="status-slider mb-1" oninput="update(this, 1)">
+                    <textarea id="txt-budget" placeholder="Text..."></textarea>
+                </div>
+                <div class="border-l-4 p-2 rounded bg-white border-gray-200 shadow-sm flex flex-col gap-1" style="border-left-color: #717677;">
+                    <div class="flex justify-between items-center"><h3 class="font-bold text-[#333333] uppercase text-[9px]">4. Nachtragschancen</h3><div class="flex items-center gap-2"><span id="p3" class="text-[9px] font-bold text-[#717677]">100%</span><div id="i3" class="w-3.5 h-3.5 rounded-full border border-white bg-[#2E7D32]"></div></div></div>
+                    <input type="range" id="s3" min="0" max="100" value="100" class="status-slider mb-1" oninput="update(this, 3)">
+                    <textarea id="txt-nachtrag-field" placeholder="Text..."></textarea>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-4 border-t pt-3 flex-grow overflow-hidden mt-2">
+            <div class="px-3 py-1.5 rounded border data-bg flex flex-col gap-1.5 justify-center" style="background-color: #F4F4F4;">
+                <div class="flex items-center justify-between gap-3">
+                    <label class="label-style whitespace-normal min-w-[100px]">Wagnis/Gewinn + Zuschläge (Plan)</label>
+                    <div class="flex items-center border-b border-slate-300 flex-grow bg-slate-100/50"><input type="text" id="val-wagnis-bottom" placeholder="0,00" class="bg-transparent px-1 py-0.5 text-[9px] font-bold w-full outline-none text-right" readonly><span class="font-bold text-[9px] px-1 text-slate-400">€</span></div>
+                </div>
+                <div class="flex items-center justify-between gap-3">
+                    <label class="label-style whitespace-nowrap min-w-[100px]">aufgelaufene Kosten</label>
+                    <div class="flex items-center border-b border-slate-300 flex-grow"><input type="text" id="val-kosten" placeholder="0,00" class="bg-transparent px-1 py-0.5 text-[10px] font-bold w-full outline-none text-right chart-input currency-format"><span class="font-bold text-[10px] px-1">€</span></div>
+                </div>
+                <div class="flex items-center justify-between gap-3">
+                    <label class="label-style whitespace-nowrap min-w-[100px]">Nachtragssumme in SR</label>
+                    <div class="flex items-center border-b border-slate-300 flex-grow"><input type="text" id="val-nachtrag" placeholder="0,00" class="bg-transparent px-1 py-0.5 text-[10px] font-bold w-full outline-none text-right chart-input currency-format"><span class="font-bold text-[10px] px-1">€</span></div>
+                </div>
+                <div class="flex items-center justify-between gap-3">
+                    <label class="label-style whitespace-nowrap min-w-[100px]">Schlussrechnungssumme</label>
+                    <div class="flex items-center border-b border-slate-300 flex-grow"><input type="text" id="val-schluss" placeholder="0,00" class="bg-transparent px-1 py-0.5 text-[10px] font-bold w-full outline-none text-right chart-input currency-format"><span class="font-bold text-[10px] px-1">€</span></div>
+                </div>
+                <div class="flex items-center justify-between gap-3 border-t border-slate-200 pt-1 mt-1">
+                    <label class="label-style whitespace-nowrap min-w-[100px] text-slate-800">Differenzbetrag (SR - Kosten)</label>
+                    <div class="flex items-center flex-grow"><span id="val-differenz" class="px-1 py-0.5 text-[9px] font-black w-full text-right transition-colors duration-300">0,00</span><span class="font-bold text-[9px] px-1">€</span></div>
+                </div>
+            </div>
+
+            <div id="gauge-container" class="flex flex-col border rounded bg-white p-2 justify-center items-center overflow-visible transition-colors duration-500">
+                <span class="label-style text-[8px] mb-2 text-center">Erfolgsstatus (DB2)</span>
+                <div class="relative w-full flex justify-center">
+                    <svg width="180" height="110" viewBox="0 0 100 75" style="overflow: visible;">
+                        <path d="M 10 60 A 40 40 0 0 1 90 60" fill="none" stroke="#f1f5f9" stroke-width="10" stroke-linecap="round"/>
+                        <path id="gauge-red" d="" fill="none" stroke="#CC1135" stroke-width="10"/>
+                        <path id="gauge-yellow" d="" fill="none" stroke="#EAB312" stroke-width="10"/>
+                        <path id="gauge-green" d="" fill="none" stroke="#2E7D32" stroke-width="10"/>
+                        <g id="gauge-needle" transform="rotate(0 50 60)"><line id="needle-line" x1="15" y1="60" x2="50" y2="60" stroke="#606566" stroke-width="2" stroke-linecap="round"/><circle id="needle-dot" cx="50" cy="60" r="3" fill="#606566"/></g>
+                        <text id="txt-gauge-0" x="0" y="0" font-size="5" font-weight="black" fill="#CC1135" text-anchor="middle">0%</text>
+                        <text id="txt-gauge-target" x="50" y="8" font-size="6" font-weight="black" fill="#EAB312" text-anchor="middle">Soll 0,0%</text>
+                        <text id="lbl-verlust" x="25" y="55" font-size="5" font-weight="bold" fill="#CC1135" text-anchor="start">Verlust</text>
+                        <text id="lbl-gewinn" x="75" y="55" font-size="5" font-weight="bold" fill="#2E7D32" text-anchor="end">Gewinn</text>
+                    </svg>
+                </div>
+                <div class="mt-1 w-full max-w-[170px] space-y-1.5 bg-slate-50 p-2 rounded border border-slate-100">
+                    <div class="flex justify-between text-[8px] font-bold border-b border-slate-200 pb-0.5"><span class="text-slate-400">DB2 Plan (Soll):</span><span id="txt-kalk-marge" class="text-[#606566]">0,0%</span></div>
+                    <div class="flex justify-between text-[8px] font-bold border-b border-slate-200 pb-0.5"><span class="text-slate-400">DB2 Ist (SR):</span><span id="txt-ist-marge" class="text-[#606566]">0,0%</span></div>
+                    <div class="flex justify-between text-[8px] font-black pt-0.5"><span class="text-slate-400">Veränderung:</span><span id="txt-marge-diff" class="text-[#606566]">0,0 %</span></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mt-3 pt-2 border-t flex justify-between items-center flex-shrink-0 no-print">
+            <div></div>
+            <div class="flex gap-2">
+                <input type="file" id="json-upload" accept=".json" class="hidden" onchange="importJSON(event)">
+                <button onclick="document.getElementById('json-upload').click()" class="bg-teal-600 text-white py-1 px-4 rounded text-[10px] font-bold shadow-sm hover:bg-black transition-colors">LOKAL LADEN</button>
+                <button onclick="exportJSON()" class="bg-teal-600 text-white py-1 px-4 rounded text-[10px] font-bold shadow-sm hover:bg-black transition-colors">LOKAL SPEICHERN</button>
+                <button id="ai-btn" onclick="generateAIAnalysis()" class="bg-black text-white py-1 px-4 rounded text-[10px] font-bold shadow-sm hover:bg-slate-800 transition-colors">✨ KI-PROJEKTANALYSE</button>
+                <button onclick="exportKickoff()" class="bg-[#EAB312] text-white py-1 px-4 rounded text-[10px] font-bold shadow-sm hover:bg-black transition-colors">KICK-OFF EXPORT (JPG)</button>
+                <button onclick="exportFullPDF()" class="bg-[#606566] text-white py-1 px-4 rounded text-[10px] font-bold shadow-sm hover:bg-black transition-colors">BERICHT SPEICHERN (PDF)</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        window.toggleModal = (id, show) => {
+            const m = document.getElementById(id);
+            if (m) m.classList.toggle('hidden', !show);
+        };
+
+        window.showMsg = (text, color) => {
+            const m = document.getElementById('msg-box');
+            if (!m) return;
+            m.innerText = text;
+            m.style.backgroundColor = color === "red" ? "#fee2e2" : (color === "blue" ? "#dbeafe" : "#dcfce7");
+            m.style.color = color === "red" ? "#991b1b" : (color === "blue" ? "#1e40af" : "#166534");
+            m.classList.remove('hidden');
+            setTimeout(() => m.classList.add('hidden'), 4000);
+        };
+
+        function parseGermanFloat(str) {
+            if (!str) return 0;
+            const cleaned = str.toString().replace(/[^-+0-9,]/g, '').replace(',', '.');
+            return parseFloat(cleaned) || 0;
+        }
+
+        function formatGermanNumber(num) {
+            return num.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        window.syncWagnis = (val) => {
+            const num = parseGermanFloat(val);
+            const target = document.getElementById('val-wagnis-bottom');
+            if (target) target.value = formatGermanNumber(num);
+            window.updateFinance();
+        }
+
+        document.querySelectorAll('.currency-format').forEach(input => {
+            input.addEventListener('blur', function() {
+                const val = parseGermanFloat(this.value);
+                if (this.value !== "") {
+                    let formatted = formatGermanNumber(val);
+                    if (this.id === 'val-kosten' && val !== 0) this.value = "- " + formatted;
+                    else if (this.id === 'val-nachtrag' && val !== 0) this.value = "+ " + formatted;
+                    else this.value = formatted;
+                    if (this.id === 'val-wagnis-top') {
+                        const bottom = document.getElementById('val-wagnis-bottom');
+                        if (bottom) bottom.value = formatGermanNumber(val);
+                    }
+                }
+                window.updateFinance();
+            });
+            input.addEventListener('input', () => window.updateFinance());
+        });
+
+        function polarToCartesian(centerX, centerY, radius, angleInDegrees) {
+            const angleInRadians = (angleInDegrees - 180) * Math.PI / 180.0;
+            return { x: centerX + (radius * Math.cos(angleInRadians)), y: centerY + (radius * Math.sin(angleInRadians)) };
+        }
+        function describeArc(x, y, radius, startAngle, endAngle){
+            const start = polarToCartesian(x, y, radius, endAngle);
+            const end = polarToCartesian(x, y, radius, startAngle);
+            const lgA = endAngle - startAngle <= 180 ? "0" : "1";
+            return ["M", start.x, start.y, "A", radius, radius, 0, lgA, 0, end.x, end.y].join(" ");
+        }
+
+        // --- LOKALER JSON EXPORT & IMPORT ---
+        window.exportJSON = () => {
+            const pName = document.getElementById('val-titel').value || "Unbenanntes_Projekt";
+            const filename = `Hoffmeier_Projekt_${pName.replace(/\s+/g, '_')}.json`;
+            
+            const data = {
+                titel: document.getElementById('val-titel').value,
+                leiter: document.getElementById('val-leiter').value,
+                kunde: document.getElementById('val-kunde').value,
+                auftrag: document.getElementById('val-auftrag').value,
+                wagnis: document.getElementById('val-wagnis-top').value,
+                std_fert: document.getElementById('val-std-fert').value,
+                std_mont: document.getElementById('val-std-mont').value,
+                s0: document.getElementById('s0').value,
+                s1: document.getElementById('s1').value,
+                s2: document.getElementById('s2').value,
+                s3: document.getElementById('s3').value,
+                txt_zeit: document.getElementById('txt-zeit').value,
+                txt_risiko: document.getElementById('txt-risiko').value,
+                txt_budget: document.getElementById('txt-budget').value,
+                txt_nachtrag: document.getElementById('txt-nachtrag-field').value,
+                kosten: document.getElementById('val-kosten').value,
+                nachtrag_sr: document.getElementById('val-nachtrag').value,
+                schluss: document.getElementById('val-schluss').value,
+                exportDate: new Date().toISOString()
+            };
+
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data, null, 2));
+            const downloadAnchorNode = document.createElement('a');
+            downloadAnchorNode.setAttribute("href", dataStr);
+            downloadAnchorNode.setAttribute("download", filename);
+            document.body.appendChild(downloadAnchorNode); // Nötig für Firefox
+            downloadAnchorNode.click();
+            downloadAnchorNode.remove();
+            
+            window.showMsg("Projekt lokal als JSON gespeichert!", "green");
+        };
+
+        window.importJSON = (event) => {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    // Nutze die bereits existierende Funktion zum Ausfüllen (wird auch vom Firebase-Laden genutzt)
+                    if (typeof window.fillForm === 'function') {
+                        window.fillForm(data);
+                    }
+                    window.showMsg("Projekt erfolgreich geladen!", "green");
+                } catch (err) {
+                    window.showMsg("Fehler beim Laden der Datei: Ungültiges Format.", "red");
+                }
+                event.target.value = ''; // Reset Input, damit dieselbe Datei mehrfach geladen werden kann
+            };
+            reader.readAsText(file);
+        };
+        // ------------------------------------
+
+        window.updateFinance = () => {
+            const auftrag = parseGermanFloat(document.getElementById('val-auftrag').value);
+            const wagnisPlan = parseGermanFloat(document.getElementById('val-wagnis-top').value);
+            const schluss = parseGermanFloat(document.getElementById('val-schluss').value);
+            const kosten = Math.abs(parseGermanFloat(document.getElementById('val-kosten').value));
+
+            const diff = schluss - kosten;
+            const diffEl = document.getElementById('val-differenz');
+            const istMargeEl = document.getElementById('txt-ist-marge');
+            const needleEl = document.getElementById('gauge-needle');
+            const targetLabel = document.getElementById('txt-gauge-target');
+
+            if(diffEl) diffEl.innerText = formatGermanNumber(diff);
+            let kalkMarge = auftrag > 0 ? (wagnisPlan / auftrag) * 100 : 0;
+            let istMarge = (schluss === 0 && kosten === 0) ? kalkMarge : (schluss > 0 ? (diff / schluss) * 100 : 0);
+            const margeDiff = (schluss === 0 && kosten === 0) ? 0 : (istMarge - kalkMarge);
+
+            if (diff < 0) {
+                diffEl.style.color = '#CC1135'; 
+            } else {
+                if (istMarge < kalkMarge) {
+                    diffEl.style.color = '#EAB312'; 
+                } else {
+                    diffEl.style.color = '#2E7D32'; 
+                }
+            }
+
+            if (document.getElementById('txt-kalk-marge')) document.getElementById('txt-kalk-marge').innerText = kalkMarge.toFixed(1).replace('.', ',') + "%";
+            if (istMargeEl) istMargeEl.innerText = istMarge.toFixed(1).replace('.', ',') + "%";
+            if (targetLabel) targetLabel.textContent = "Soll " + kalkMarge.toFixed(1).replace('.', ',') + "%";
+            
+            const dSpan = document.getElementById('txt-marge-diff');
+            if (dSpan) {
+                dSpan.innerText = (margeDiff > 0 ? "+" : "") + margeDiff.toFixed(1).replace('.', ',') + " %";
+                dSpan.style.color = margeDiff >= 0 ? '#2E7D32' : '#CC1135';
+            }
+
+            const minScale = kalkMarge - 25; const maxScale = kalkMarge + 25;
+            function valToDeg(val) { let p = (val - minScale) / (maxScale - minScale); return Math.max(0, Math.min(1, p)) * 180; }
+            const deg0 = valToDeg(0);
+            
+            const gRed = document.getElementById('gauge-red');
+            const gYel = document.getElementById('gauge-yellow');
+            const gGrn = document.getElementById('gauge-green');
+            if (gRed) gRed.setAttribute('d', describeArc(50, 60, 40, 0, deg0));
+            if (gYel) gYel.setAttribute('d', describeArc(50, 60, 40, deg0, 90));
+            if (gGrn) gGrn.setAttribute('d', describeArc(50, 60, 40, 90, 180));
+            
+            const pos0 = polarToCartesian(50, 60, 48, deg0);
+            const lbl0 = document.getElementById('txt-gauge-0');
+            if (lbl0) {
+                lbl0.setAttribute('x', pos0.x); lbl0.setAttribute('y', pos0.y);
+                lbl0.style.display = (deg0 > 5 && deg0 < 175) ? 'block' : 'none';
+            }
+            if (needleEl) needleEl.setAttribute('transform', `rotate(${valToDeg(istMarge)} 50 60)`);
+            calculateTotalScore(istMarge < 0);
+        };
+
+        function calculateTotalScore(isLoss) {
+            const s0 = parseInt(document.getElementById('s0').value);
+            const s1 = parseInt(document.getElementById('s1').value);
+            const s2 = parseInt(document.getElementById('s2').value); 
+            const s3 = parseInt(document.getElementById('s3').value);
+            const avg = Math.round((s0 + s1 + (100 - s2) + s3) / 4);
+            const tPct = document.getElementById('total-pct');
+            if (tPct) tPct.innerText = avg + "%";
+            const ind = document.getElementById('total-indicator');
+            if (ind) {
+                if (isLoss) ind.style.backgroundColor = '#CC1135';
+                else {
+                    const r1=204, g1=17, b1=53, r2=234, g2=179, b2=18, r3=46, g3=125, b3=50;
+                    if(avg <= 50) { let f = avg/50; ind.style.backgroundColor = `rgb(${Math.round(r1+f*(r2-r1))},${Math.round(g1+f*(g2-g1))},${Math.round(b1+f*(b2-b1))})`; }
+                    else { let f = (avg-50)/50; ind.style.backgroundColor = `rgb(${Math.round(r2+f*(r3-r2))},${Math.round(g2+f*(g3-g2))},${Math.round(b2+f*(b3-b2))})`; }
+                }
+            }
+        }
+
+        window.update = (s, idx) => {
+            const label = document.getElementById('p'+idx);
+            if (label) label.innerText = s.value + "%";
+            window.updateFinance(); 
+        };
+
+        function prepareClone(clonedDoc, containerId) {
+            const targetArea = clonedDoc.getElementById(containerId);
+            if (!targetArea) return;
+
+            const headerInputs = targetArea.querySelectorAll('.header-bg input');
+            headerInputs.forEach(i => {
+                const val = i.value;
+                const parent = i.parentNode;
+                const span = clonedDoc.createElement('div');
+                span.innerText = val || "";
+                const os = window.getComputedStyle(i);
+                span.style.fontSize = os.fontSize;
+                span.style.fontWeight = os.fontWeight;
+                span.style.color = 'white';
+                span.style.marginTop = '2px';
+                span.style.borderBottom = '1px solid rgba(255,255,255,0.2)';
+                span.style.paddingBottom = '4px';
+                span.style.minHeight = '24px';
+                span.style.fontFamily = os.fontFamily;
+                parent.replaceChild(span, i);
+            });
+
+            const dataInputs = targetArea.querySelectorAll('.data-bg input, input.currency-format, input[readonly]');
+            dataInputs.forEach(i => {
+                const val = i.value;
+                const parent = i.parentNode;
+                const span = clonedDoc.createElement('span');
+                span.innerText = val || "0,00";
+                const os = window.getComputedStyle(i);
+                span.style.fontSize = os.fontSize;
+                span.style.fontWeight = 'bold';
+                span.style.display = 'block';
+                span.style.textAlign = os.textAlign || 'right';
+                span.style.width = '100%';
+                span.style.paddingBottom = '6px'; 
+                span.style.marginBottom = '2px'; 
+                span.style.fontFamily = os.fontFamily;
+                parent.replaceChild(span, i);
+            });
+
+            const textareas = targetArea.querySelectorAll('textarea');
+            textareas.forEach(t => {
+                const val = t.value;
+                const parent = t.parentNode;
+                const div = clonedDoc.createElement('div');
+                div.innerText = val || "";
+                const os = window.getComputedStyle(t);
+                div.style.fontSize = os.fontSize;
+                div.style.lineHeight = os.lineHeight;
+                div.style.padding = os.padding;
+                div.style.border = '1px solid #E2E8F0';
+                div.style.backgroundColor = 'white';
+                div.style.minHeight = os.minHeight;
+                div.style.whiteSpace = 'pre-wrap';
+                div.style.width = '100%';
+                div.style.fontFamily = os.fontFamily;
+                parent.replaceChild(div, t);
+            });
+
+            targetArea.querySelectorAll('input[type="range"]').forEach(s => s.style.display = 'none');
+        }
+
+        window.exportKickoff = () => {
+            const area = document.getElementById('kickoff-area');
+            html2canvas(area, {
+                scale: 3, useCORS: true, backgroundColor: "#ffffff",
+                onclone: (clonedDoc) => prepareClone(clonedDoc, 'kickoff-area')
+            }).then(canvas => {
+                const link = document.createElement('a');
+                link.download = 'Projekt_KickOff_Status.jpg';
+                link.href = canvas.toDataURL('image/jpeg', 0.9);
+                link.click();
+            });
+        };
+
+        window.exportFullPDF = async () => {
+            const aiContent = document.getElementById('ai-content');
+            let hasAI = aiContent.dataset.hasAnalysis === "true";
+            
+            if (!hasAI) {
+                window.showMsg("Erzeuge KI-Analyse für den Vollbericht...", "blue");
+                const success = await window.generateAIAnalysis(true); 
+                if (!success) {
+                    window.showMsg("Abbruch: KI-Analyse fehlgeschlagen.", "red");
+                    return;
+                }
+                hasAI = true;
+            }
+
+            window.showMsg("Generiere PDF-Bericht...", "blue");
+            const dashboardArea = document.getElementById('report-content');
+            const { jsPDF } = window.jspdf;
+            const pdf = new jsPDF('p', 'mm', 'a4');
+            const pdfWidth = pdf.internal.pageSize.getWidth();
+            const a4Height = pdf.internal.pageSize.getHeight();
+
+            // Seite 1: Dashboard
+            const canvasDashboard = await html2canvas(dashboardArea, {
+                scale: 3, useCORS: true, backgroundColor: "#ffffff",
+                onclone: (clonedDoc) => {
+                    prepareClone(clonedDoc, 'report-content');
+                    clonedDoc.querySelector('.mt-3.pt-2.border-t').style.display = 'none';
+                }
+            });
+            const imgDashboard = canvasDashboard.toDataURL('image/png');
+            const propsDashboard = pdf.getImageProperties(imgDashboard);
+            const heightDashboard = (propsDashboard.height * pdfWidth) / propsDashboard.width;
+            pdf.addImage(imgDashboard, 'PNG', 0, 0, pdfWidth, heightDashboard);
+
+            // Seite 2ff: KI Analyse (Multi-Page Support)
+            pdf.addPage();
+            document.getElementById('pdf-ai-body').innerHTML = aiContent.innerHTML;
+            document.getElementById('pdf-date').innerText = new Date().toLocaleDateString('de-DE');
+            const aiPageArea = document.getElementById('pdf-ai-page');
+            aiPageArea.classList.remove('hidden');
+
+            // Wichtig: html2canvas erfasst die VOLLE Höhe des dynamischen Elements
+            const canvasAI = await html2canvas(aiPageArea, {
+                scale: 3, useCORS: true, backgroundColor: "#ffffff",
+                windowWidth: 794 // Entspricht ca. A4 Breite für korrektes Wrapping
+            });
+            const imgAI = canvasAI.toDataURL('image/png');
+            const propsAI = pdf.getImageProperties(imgAI);
+            let imgHeight = (propsAI.height * pdfWidth) / propsAI.width;
+            
+            // Logik für lange Texte: Bild wird auf PDF-Seiten verteilt
+            let heightLeft = imgHeight;
+            let position = 0;
+
+            // Erste Analyseseite (ist bereits mit pdf.addPage() angelegt)
+            pdf.addImage(imgAI, 'PNG', 0, position, pdfWidth, imgHeight);
+            heightLeft -= a4Height;
+
+            // Falls Text länger als eine Seite, weitere Seiten anfügen
+            while (heightLeft > 0) {
+                position = heightLeft - imgHeight;
+                pdf.addPage();
+                pdf.addImage(imgAI, 'PNG', 0, position, pdfWidth, imgHeight);
+                heightLeft -= a4Height;
+            }
+
+            aiPageArea.classList.add('hidden');
+            const pName = document.getElementById('val-titel').value || "Bericht";
+            pdf.save(`Hoffmeier_Bericht_${pName}.pdf`);
+            window.showMsg("PDF vollständig gespeichert!", "green");
+        };
+
+        window.onload = () => {
+            window.updateFinance();
+            document.querySelectorAll('textarea.auto-grow').forEach(t => {
+                t.addEventListener('input', function() { this.style.height = 'auto'; this.style.height = this.scrollHeight + 'px'; });
+            });
+        };
+    </script>
+</body>
+</html>
