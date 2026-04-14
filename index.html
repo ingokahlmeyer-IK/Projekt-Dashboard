@@ -282,7 +282,7 @@
                 <input type="file" id="json-upload" accept=".json" class="hidden" onchange="importJSON(event)">
                 <button onclick="document.getElementById('json-upload').click()" class="bg-teal-600 text-white py-1 px-3 rounded text-[10px] font-bold shadow-sm hover:bg-black transition-colors">📂 LOKAL LADEN</button>
                 <button onclick="exportJSON()" class="bg-teal-600 text-white py-1 px-3 rounded text-[10px] font-bold shadow-sm hover:bg-black transition-colors">💾 LOKAL SPEICHERN</button>
-                <button id="btn-open-cloud" onclick="toggleModal('project-modal', true)" class="bg-blue-600 text-white py-1 px-3 rounded text-[10px] font-bold shadow-sm hover:bg-black transition-colors">☁️ CLOUD PROJEKTE</button>
+
                 <button onclick="exportKickoff()" class="bg-[#EAB312] text-white py-1 px-3 rounded text-[10px] font-bold shadow-sm hover:bg-black transition-colors">📷 KICK-OFF (JPG)</button>
                 <button onclick="exportFullPDF()" class="bg-[#606566] text-white py-1 px-3 rounded text-[10px] font-bold shadow-sm hover:bg-black transition-colors">📄 BERICHT (PDF)</button>
             </div>
@@ -309,7 +309,12 @@
 
         function parseGermanFloat(str) {
             if (!str) return 0;
-            const cleaned = str.toString().replace(/[^-+0-9,]/g, '').replace(',', '.');
+            // Erst Tausenderpunkte entfernen (z.B. 68.000,00 → 68000,00), dann Komma zu Punkt
+            const cleaned = str.toString()
+                .replace(/[^-+0-9,.]/g, '')   // alles außer Ziffern, Punkt, Komma, Vorzeichen raus
+                .replace(/\.(?=\d{3}[,.])/g, '') // Tausenderpunkte entfernen
+                .replace(/\./g, '')              // verbleibende Punkte (als Tausender) entfernen
+                .replace(',', '.');               // Dezimalkomma zu Punkt
             return parseFloat(cleaned) || 0;
         }
 
@@ -434,7 +439,9 @@
 
             set('txt-kalk-marge', kalkMarge.toFixed(1).replace('.', ',') + "%");
             set('txt-ist-marge', istMarge.toFixed(1).replace('.', ',') + "%");
-            set('txt-gauge-target', 'Soll ' + kalkMarge.toFixed(1).replace('.', ',') + "%");
+            // SVG-Element braucht textContent statt innerText
+            const gaugeTarget = document.getElementById('txt-gauge-target');
+            if (gaugeTarget) gaugeTarget.textContent = 'Soll ' + kalkMarge.toFixed(1).replace('.', ',') + "%";
             set('txt-marge-diff',
                 (margeDiff > 0 ? "+" : "") + margeDiff.toFixed(1).replace('.', ',') + " %",
                 margeDiff >= 0 ? '#2E7D32' : '#CC1135'
@@ -509,12 +516,15 @@
                 schluss: document.getElementById('val-schluss').value,
                 exportDate: new Date().toISOString()
             };
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
-            a.href = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(data, null, 2));
+            a.href = url;
             a.download = `Hoffmeier_Projekt_${pName.replace(/\s+/g, '_')}.json`;
             document.body.appendChild(a);
             a.click();
             a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
             showMsg("Projekt lokal als JSON gespeichert!", "green");
         };
 
@@ -538,6 +548,20 @@
         function prepareClone(clonedDoc, containerId) {
             const area = clonedDoc.getElementById(containerId);
             if (!area) return;
+
+            // SVG-Elemente in statische Inline-Bilder umwandeln (verhindert atob-Fehler)
+            area.querySelectorAll('svg').forEach(svg => {
+                try {
+                    const serialized = new XMLSerializer().serializeToString(svg);
+                    const encoded = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(serialized);
+                    const img = clonedDoc.createElement('img');
+                    img.src = encoded;
+                    img.style.width = svg.getAttribute('width') || '180px';
+                    img.style.height = svg.getAttribute('height') || '110px';
+                    img.style.display = 'block';
+                    svg.parentNode.replaceChild(img, svg);
+                } catch(e) { /* SVG bleibt wie es ist */ }
+            });
 
             area.querySelectorAll('.header-bg input, [style*="606566"] input').forEach(i => {
                 const span = clonedDoc.createElement('div');
@@ -584,39 +608,66 @@
             area.querySelectorAll('input[type="range"]').forEach(s => s.style.display = 'none');
         }
 
+        // Slider-Werte als einfache farbige Fortschrittsbalken ersetzen (kein CSS-Gradient = kein atob-Fehler)
+        function replaceSliders(clonedDoc) {
+            clonedDoc.querySelectorAll('input[type="range"]').forEach(slider => {
+                const val = parseInt(slider.value);
+                const isInverted = slider.classList.contains('inverted');
+                const pct = isInverted ? (100 - val) : val;
+                const color = pct >= 70 ? '#2E7D32' : (pct >= 40 ? '#EAB312' : '#CC1135');
+
+                const bar = clonedDoc.createElement('div');
+                bar.style.cssText = `width:100%;height:10px;border-radius:5px;background:#e5e7eb;margin-bottom:4px;overflow:hidden;`;
+                const fill = clonedDoc.createElement('div');
+                fill.style.cssText = `width:${val}%;height:100%;background:${color};border-radius:5px;`;
+                bar.appendChild(fill);
+                slider.parentNode.replaceChild(bar, slider);
+            });
+        }
+
+        function runCanvas(elementId, extraClone) {
+            return html2canvas(document.getElementById(elementId), {
+                scale: 3,
+                useCORS: true,
+                backgroundColor: "#ffffff",
+                allowTaint: false,
+                logging: false,
+                onclone: (clonedDoc) => {
+                    replaceSliders(clonedDoc);
+                    prepareClone(clonedDoc, elementId);
+                    if (extraClone) extraClone(clonedDoc);
+                }
+            });
+        }
+
         window.exportKickoff = () => {
-            html2canvas(document.getElementById('kickoff-area'), {
-                scale: 3, useCORS: true, backgroundColor: "#ffffff",
-                onclone: (d) => prepareClone(d, 'kickoff-area')
-            }).then(canvas => {
+            runCanvas('kickoff-area').then(canvas => {
                 const a = document.createElement('a');
                 a.download = 'Projekt_KickOff_Status.jpg';
                 a.href = canvas.toDataURL('image/jpeg', 0.9);
                 a.click();
-            });
+            }).catch(err => showMsg("Export-Fehler: " + err.message, "red"));
         };
 
         window.exportFullPDF = async () => {
             showMsg("Generiere PDF-Bericht...", "blue");
-            const { jsPDF } = window.jspdf;
-            const pdf = new jsPDF('p', 'mm', 'a4');
-            const pdfWidth = pdf.internal.pageSize.getWidth();
-            const canvas = await html2canvas(document.getElementById('report-content'), {
-                scale: 3, useCORS: true, backgroundColor: "#ffffff",
-                onclone: (d) => {
-                    prepareClone(d, 'report-content');
-                    const bar = d.querySelector('.mt-3.pt-2.border-t');
+            try {
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF('p', 'mm', 'a4');
+                const pdfWidth = pdf.internal.pageSize.getWidth();
+                const canvas = await runCanvas('report-content', (clonedDoc) => {
+                    const bar = clonedDoc.querySelector('.mt-3.pt-2.border-t');
                     if (bar) bar.style.display = 'none';
-                    const banner = d.getElementById('firebase-banner');
-                    if (banner) banner.style.display = 'none';
-                }
-            });
-            const imgData = canvas.toDataURL('image/png');
-            const h = (canvas.height * pdfWidth) / canvas.width;
-            pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, h);
-            const pName = document.getElementById('val-titel').value || "Bericht";
-            pdf.save(`Hoffmeier_Bericht_${pName}.pdf`);
-            showMsg("PDF gespeichert!", "green");
+                });
+                const imgData = canvas.toDataURL('image/png');
+                const h = (canvas.height * pdfWidth) / canvas.width;
+                pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, h);
+                const pName = document.getElementById('val-titel').value || "Bericht";
+                pdf.save(`Hoffmeier_Bericht_${pName}.pdf`);
+                showMsg("PDF gespeichert!", "green");
+            } catch(err) {
+                showMsg("PDF-Fehler: " + err.message, "red");
+            }
         };
 
         // ── Firebase (optional, lädt dynamisch wenn Config vorhanden) ─
